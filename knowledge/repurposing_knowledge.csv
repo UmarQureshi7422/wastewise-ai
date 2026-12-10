@@ -1,0 +1,6 @@
+idea_id,available_component,proposed_application,required_information,technical_constraints,cost_time_considerations,verification_required,safety_level,source_type
+RP001,Electric motor,Small bench cooling or ventilation project,Motor voltage; power; speed; mounting details,Power supply compatibility and mechanical mounting,Compare recovery cost and build time against a new motor,Yes,High,Illustrative
+RP002,Speed controller,Low-voltage motor control prototype,Controller type; input and output ratings; compatible motor,Electrical compatibility and operating range,Check whether the controller meets the required project specifications,Yes,High,Illustrative
+RP003,Power supply module,Low-voltage laboratory supply subsystem,Output voltage; current rating; regulation; isolation details,Required output specifications and electrical protection,Compare verified module cost with a suitable new module,Yes,High,Illustrative
+RP004,Sensor module,Monitoring or automation prototype,Sensor identity; output interface; operating range,Controller compatibility and measurement requirements,Check availability and integration time,Yes,Moderate,Illustrative
+RP005,Microcontroller,Embedded control prototype,Exact part number; datasheet; pinout; operating voltage,Logic-level and peripheral compatibility,Check programming and integration effort,Yes,Moderate,Illustrative

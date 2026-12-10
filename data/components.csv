@@ -1,0 +1,9 @@
+component_id,component_name,component_category,typical_application,key_specifications,condition_status,reuse_potential,verification_required,safety_notes,source_type
+CMP001,Electric motor,Electromechanical,Small appliances and fans,Voltage and power rating must be identified,Unknown,Potentially reusable,Yes,Qualified inspection and testing required,Illustrative
+CMP002,Speed controller,Control module,Electric fan speed control,Controller type and electrical ratings must be identified,Unknown,Potentially reusable,Yes,Compatibility and electrical condition must be checked,Illustrative
+CMP003,Capacitor,Passive component,Motor starting or running circuits,Capacitance and voltage rating must be identified,Unknown,Potentially reusable,Yes,Discharge and inspect under qualified procedures,Illustrative
+CMP004,Relay,Switching component,Control and switching circuits,Coil voltage and contact rating must be identified,Unknown,Potentially reusable,Yes,Contact condition and ratings require verification,Illustrative
+CMP005,Power supply module,Power electronics,Low-voltage electronic systems,Input output voltage and current ratings must be identified,Unknown,Potentially reusable,Yes,Isolation and electrical safety require qualified verification,Illustrative
+CMP006,Sensor module,Sensor electronics,Monitoring and automation systems,Sensor type and operating specifications must be identified,Unknown,Potentially reusable,Yes,Interface and operating range require verification,Illustrative
+CMP007,Microcontroller,Integrated circuit,Embedded control systems,Part number pinout and datasheet must be identified,Unknown,Potentially reusable,Yes,Part identity and electrical condition require verification,Illustrative
+CMP008,Switch,Electromechanical,Appliance control systems,Switch type and electrical rating must be identified,Unknown,Potentially reusable,Yes,Mechanical and electrical condition require verification,Illustrative

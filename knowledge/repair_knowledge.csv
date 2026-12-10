@@ -1,0 +1,6 @@
+knowledge_id,equipment_type,symptom,possible_cause,information_to_check,preliminary_guidance,safety_level,technician_required,source_type
+RK001,Electric fan,Weak airflow,Capacitor issue or mechanical friction,Capacitor rating and condition; blade movement; bearing condition,Collect inspection evidence before deciding whether repair is worthwhile,Moderate,Yes,Illustrative
+RK002,Small motor,Unusual noise,Bearing wear or internal mechanical/electrical fault,Bearing condition; winding condition; motor specifications,Escalate for qualified internal inspection,High,Yes,Illustrative
+RK003,Appliance PSU,Burnt mains trace,Electrical damage or component failure,Visible damage extent; affected components; board condition,Stop ordinary reuse assessment and refer for specialist inspection,High,Yes,Illustrative
+RK004,Fan controller,Controller reported working,Potentially reusable controller module,Controller type; ratings; functional test results,Consider parts recovery only after qualified inspection and testing,Moderate,Yes,Illustrative
+RK005,Circuit board,Documented replaceable failure,Failure may be limited to a replaceable component,Failed component identity; board condition; replacement availability,Assess repair feasibility using verified specifications and cost information,Moderate,Yes,Illustrative

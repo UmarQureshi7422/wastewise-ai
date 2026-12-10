@@ -1,8 +1,29 @@
 
+# Python virtual environments
 .venv/
+venv/
+
+# Python cache and test files
 __pycache__/
 *.py[cod]
 .pytest_cache/
-.streamlit/secrets.toml
+
+# Environment variables and secrets
 .env
+.streamlit/secrets.toml
+
+# Local database
+data/wastewise.db
+
+# Generated model artifacts
+artifacts/*.joblib
+
+# Temporary debugging scripts
+debug_ollama.py
+debug_ollama_api.py
+debug_test_ollama.py
+test_llm_engine.py
+
+# OS files
 .DS_Store
+Thumbs.db

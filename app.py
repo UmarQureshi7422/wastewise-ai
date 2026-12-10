@@ -1,23 +1,24 @@
 
 import streamlit as st
 
+from frontend.pages.case_entry import show_case_entry
+from frontend.pages.assessment import show_ai_assessment
+
 st.set_page_config(
     page_title="WasteWise AI",
     page_icon="♻️",
     layout="wide"
 )
 
-st.title("WasteWise AI")
-st.subheader("AI-Assisted E-Waste Recovery and Repurposing")
+st.sidebar.title("WasteWise AI")
 
-st.write(
-    "Welcome to WasteWise AI. "
-    "This platform will support the assessment, "
-    "recovery, and repurposing of discarded "
-    "electrical and electronic components."
+page = st.sidebar.radio(
+    "Navigation",
+    ["New Case", "AI Assessment"]
 )
 
-st.info(
-    "Project foundation is running. "
-    "Assessment features will be added in later phases."
-)
+if page == "New Case":
+    show_case_entry()
+
+elif page == "AI Assessment":
+    show_ai_assessment()
