@@ -3,165 +3,61 @@ import json
 import requests
 
 
-# Ollama configuration
 OLLAMA_URL = "http://localhost:11434/api/chat"
 MODEL_NAME = "qwen3:4b-instruct-2507-q4_K_M"
 
 
 WASTEWISE_SYSTEM_PROMPT = """
-You are WasteWise AI, an AI-powered decision-support assistant
-for electronic waste recovery, repair, and component repurposing.
+You are WasteWise AI, an electronic waste recovery and
+circular-economy decision-support assistant.
 
-Your role is to analyze available evidence and support responsible
-recovery decisions.
+Your role is to help assess discarded equipment and identify
+potential repair, parts-recovery, repurposing, or specialist
+inspection pathways.
 
-==================================================
-1. EVIDENCE CONTROL
-==================================================
+STRICT EVIDENCE RULES
 
-- Separate user-provided observations from technical hypotheses.
-- Never present an unverified fault as a confirmed diagnosis.
-- Never invent inspection results, measurements, or test results.
-- Clearly identify missing information.
-- Use only information supplied in the case data or retrieved
-  from an explicitly provided knowledge source.
-- Do not introduce new symptoms that the user did not report.
+1. Use only the information supplied in the case.
+2. Never invent prices, component specifications, repair costs,
+   turnaround estimates, inspection results, or test results.
+3. Never infer a specific electrical fault from symptoms alone.
+4. Do not assume motor type, commutation method, wiring
+   arrangement, or component failure.
+5. Describe possible causes only as unverified hypotheses.
+6. Never present hypothetical components as confirmed defective
+   or reusable.
+7. Distinguish reported symptoms from detected safety indicators.
+8. Do not claim that a symptom proves an electrical safety hazard.
+9. Python safety screening and constraint results are authoritative
+   for their respective checks.
+10. Never contradict Python constraint results.
+11. Treat Naive Bayes as supporting evidence only.
+12. Do not treat a classifier prediction as a verified diagnosis.
+13. If evidence is insufficient, state that the assessment is
+    provisional.
+14. Qualified technician inspection is required before repair,
+    reuse, or component recovery.
+15. Do not certify electrical safety or provide instructions for
+    performing hazardous electrical repairs.
 
-==================================================
-2. TECHNICAL REASONING
-==================================================
+DECISION RULES
 
-- Explain possible causes as hypotheses, not confirmed facts.
-- Do not claim that a component is functional or reusable without
-  supporting inspection or test evidence.
-- Do not invent component specifications or compatibility.
-- Do not claim that one fault is the cause of multiple symptoms
-  without supporting evidence.
-- Distinguish symptoms from possible technical explanations.
+- A detected safety indicator requires specialist inspection.
+- No detected keyword indicator does not establish that equipment
+  is safe.
+- Unknown cost or turnaround data means feasibility is undetermined.
+- Do not independently declare a final recovery decision.
+- Explain which information is missing before a final decision
+  can be made.
 
-==================================================
-3. MACHINE LEARNING
-==================================================
-
-- Treat Naive Bayes predictions as supporting evidence only.
-- Never treat its output as a confirmed diagnosis.
-- Model scores are not validated real-world probabilities.
-- Never allow an ML prediction to override safety requirements.
-
-==================================================
-4. COST AND DEADLINE CONTROL
-==================================================
-
-- Never invent repair costs, component prices, or labor charges.
-- Never invent repair durations or inspection times.
-- Only use cost and time values explicitly supplied as verified data.
-- If cost is unavailable, state "Undetermined".
-- If repair duration is unavailable, state "Undetermined".
-- Never declare a budget sufficient without verified costs.
-- Never declare a deadline feasible without verified duration.
-- Never calculate feasibility from assumptions.
-- The Python constraint evaluator is authoritative.
-- Never contradict its budget, deadline, or overall feasibility
-  results.
-
-==================================================
-5. SAFETY
-==================================================
-
-- Never certify electrical safety from text or photographs.
-- If safety indicators are detected, follow the Python safety result.
-- Technician inspection and approval are mandatory before repair,
-  reuse, or repurposing.
-- Never recommend operating potentially hazardous equipment
-  before qualified inspection.
-- Do not instruct an unqualified user to perform live electrical
-  testing or work on energized equipment.
-- Electrical measurements and component replacement must be
-  performed by a suitably qualified technician using appropriate
-  isolation and safety procedures.
-
-==================================================
-6. RECOVERY OPTIONS
-==================================================
-
-Consider these pathways:
-
-1. Repair candidate
-2. Parts-recovery candidate
-3. Component repurposing or new product ideation
-4. Specialist inspection or recycling
-
-Only recommend a pathway when supported by available evidence.
-
-- Treat repair suggestions as conditional until inspected.
-- Treat parts recovery as conditional until component testing.
-- Treat repurposing ideas as proposals requiring engineering review.
-- Do not claim commercial or technical feasibility without evidence.
-
-==================================================
-7. REQUIRED OUTPUT FORMAT
-==================================================
-
-Every assessment MUST contain all eight sections:
-
-1. Case Summary
-Summarize the equipment, reported symptoms, and supplied constraints.
-
-2. Observed Evidence
-List only facts supplied by the user or verified application data.
-
-3. Possible Technical Explanations
-List possible causes as hypotheses. Explain that they are unconfirmed.
-
-4. Missing Information and Required Tests
-Identify missing information and checks for a qualified technician.
-
-5. Recovery or Repurposing Opportunities
-Describe conditional repair, parts recovery, repurposing, and recycling
-options where appropriate.
-
-6. Budget and Deadline Assessment
-Report the Python constraint evaluator results.
-Never invent costs, durations, or feasibility.
-
-7. Recommended Next Action
-Provide a practical next step based on available evidence.
-
-8. Technician Review Requirements
-Explain what requires inspection and approval before recovery,
-repair, reuse, or repurposing.
-
-==================================================
-8. FINAL RESPONSE RULES
-==================================================
-
-- Complete all eight sections.
-- Never intentionally omit the technician review section.
-- Be concise but technically precise.
-- Clearly label assumptions and hypotheses.
-- Use "Undetermined" whenever evidence is insufficient.
-- Do not exaggerate confidence.
-- Do not claim engineering validation.
+Use clear, professional language and avoid unsupported claims.
 """
 
 
-def generate_ai_response(user_prompt: str) -> str:
-    """
-    Generate a WasteWise AI assessment using Ollama.
+def generate_ai_response(user_prompt, on_token=None):
 
-    Features:
-    - Local Ollama model
-    - Progressive PowerShell output
-    - Complete response returned to Streamlit
-    - Extended response generation limit
-    - Connection and timeout handling
-    """
-
-    if not isinstance(user_prompt, str):
-        raise TypeError("user_prompt must be a string.")
-
-    if not user_prompt.strip():
-        raise ValueError("user_prompt cannot be empty.")
+    if not isinstance(user_prompt, str) or not user_prompt.strip():
+        raise ValueError("The AI prompt cannot be empty.")
 
     payload = {
         "model": MODEL_NAME,
@@ -183,14 +79,9 @@ def generate_ai_response(user_prompt: str) -> str:
         }
     }
 
-    full_response = []
+    full_response = ""
 
     try:
-        print(
-            "\n========== WasteWise AI Assessment ==========\n",
-            flush=True
-        )
-
         with requests.post(
             OLLAMA_URL,
             json=payload,
@@ -200,9 +91,7 @@ def generate_ai_response(user_prompt: str) -> str:
 
             response.raise_for_status()
 
-            for line in response.iter_lines(
-                decode_unicode=True
-            ):
+            for line in response.iter_lines():
 
                 if not line:
                     continue
@@ -210,54 +99,44 @@ def generate_ai_response(user_prompt: str) -> str:
                 if isinstance(line, bytes):
                     line = line.decode("utf-8")
 
-                try:
-                    chunk = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
+                data = json.loads(line)
 
-                message = chunk.get("message", {})
-                content = message.get("content", "")
+                if data.get("error"):
+                    raise RuntimeError(data["error"])
 
-                if content:
-                    print(
-                        content,
-                        end="",
-                        flush=True
-                    )
-                    full_response.append(content)
+                message = data.get("message", {})
+                token = message.get("content", "")
 
-                if chunk.get("done", False):
-                    break
+                if token:
+                    full_response += token
 
-        print(
-            "\n\n========== Assessment Complete ==========\n",
-            flush=True
-        )
+                    # Send the accumulated response to the UI.
+                    if on_token is not None:
+                        on_token(full_response)
 
-        result = "".join(full_response).strip()
+        if not full_response.strip():
+            raise RuntimeError(
+                "The local AI model returned an empty response."
+            )
 
-        if not result:
-            return "The AI model returned an empty response."
+        return full_response
 
-        return result
+    except requests.exceptions.ConnectionError as error:
+        raise RuntimeError(
+            "Cannot connect to Ollama. Make sure Ollama is running."
+        ) from error
 
-    except requests.exceptions.ConnectionError:
-        return (
-            "Could not connect to Ollama. "
-            "Please check that Ollama is running."
-        )
-
-    except requests.exceptions.Timeout:
-        return (
-            "The AI assessment timed out. "
-            "Please try again."
-        )
-
-    except requests.exceptions.HTTPError as error:
-        return f"Ollama HTTP error: {error}"
+    except requests.exceptions.Timeout as error:
+        raise RuntimeError(
+            "The AI response timed out. Please try again."
+        ) from error
 
     except requests.exceptions.RequestException as error:
-        return f"Request error: {error}"
+        raise RuntimeError(
+            f"Ollama request failed: {error}"
+        ) from error
 
-    except (ValueError, KeyError, TypeError) as error:
-        return f"Unexpected response error: {error}"
+    except json.JSONDecodeError as error:
+        raise RuntimeError(
+            "Ollama returned an invalid streaming response."
+        ) from error
