@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 
 # WasteWise AI
 
@@ -133,7 +132,4 @@ All electrical repair, testing, and component reuse decisions require qualified 
 ## Project Objective
 
 The long-term objective is to develop a practical AI-assisted system that supports e-waste recovery, component reuse, repair planning, and circular-economy decision-making.
-=======
-# wastewise-ai
-AI-powered e-waste assessment and recovery decision-support system.
->>>>>>> f161ec01431356db1118b9cd5ef1c775e70c141d
+
