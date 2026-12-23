@@ -1,0 +1,485 @@
+import asyncio
+import json
+import math
+import re
+import tempfile
+from pathlib import Path
+
+import streamlit as st
+
+from agent.agent import run_mcp_agent
+from backend.constraint_evaluator import evaluate_constraints
+from backend.safety_screening import screen_safety
+from backend.schemas import Assessment
+from backend.services import get_all_cases, get_case, save_assessment
+from models.classifier import predict_case
+from cv.detector import WasteWiseDetector
+
+
+def case_value(case, key, default=None):
+    value = case.get(key, default) if isinstance(case, dict) else getattr(case, key, default)
+    return default if value is None else value
+
+
+def safe_number(value, default=None):
+    try:
+        number = float(value)
+        return number if math.isfinite(number) else default
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def display_number(value):
+    number = safe_number(value)
+    if number is None:
+        return "Not registered"
+    return str(int(number)) if number.is_integer() else str(number)
+
+
+def as_bool(value, default=False):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"true", "yes", "1", "y"}:
+            return True
+        if normalized in {"false", "no", "0", "n", ""}:
+            return False
+    return default
+
+
+def serializable(value):
+    try:
+        json.dumps(value)
+        return value
+    except (TypeError, ValueError):
+        if hasattr(value, "model_dump"):
+            return value.model_dump(mode="json")
+        if hasattr(value, "to_dict"):
+            return value.to_dict()
+        if hasattr(value, "__dict__"):
+            return value.__dict__
+        return {"raw_output": str(value)}
+
+
+REQUIRED_HEADINGS = {
+    "CASE SUMMARY", "ML CLASSIFICATION EVIDENCE", "RETRIEVED REFERENCE KNOWLEDGE",
+    "VISUAL MODEL PREDICTIONS", "COMPONENTS CONFIRMED IN THIS CASE",
+    "REFERENCE-BASED REPURPOSING POSSIBILITIES", "PRELIMINARY RECOVERY PATHWAY",
+    "BUDGET AND TIME EVALUATION", "MISSING INFORMATION", "SAFETY WARNINGS",
+    "TECHNICIAN APPROVAL REQUIREMENTS", "PROVISIONAL FINAL RECOMMENDATION",
+}
+
+
+def _normalize_heading(line):
+    cleaned = re.sub(r"^[\s#>*`]+", "", line or "")
+    cleaned = re.sub(r"[*_`]+", "", cleaned).strip()
+    cleaned = re.sub(r"^\s*\d{1,2}\s*[.):\-]\s*", "", cleaned)
+    return cleaned.strip(" :.-#").upper()
+
+
+def extract_report_section(report, heading):
+    lines = (report or "").splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if _normalize_heading(line) == heading.upper():
+            start = index + 1
+            break
+    if start is None:
+        return ""
+    body = []
+    for line in lines[start:]:
+        if _normalize_heading(line) in REQUIRED_HEADINGS:
+            break
+        body.append(line)
+    return "\n".join(body).strip()
+
+
+def get_ml_field(result, field, default=None):
+    return result.get(field, default) if isinstance(result, dict) else getattr(result, field, default)
+
+
+def get_classification_uncertainty(ml_result):
+    """Use the classifier's explicit uncertainty flag and its documented thresholds.
+    review_required alone is deliberately not treated as uncertainty.
+    """
+    explicit = get_ml_field(ml_result, "uncertain", None)
+    if explicit is not None:
+        return as_bool(explicit, False)
+
+    probabilities = get_ml_field(ml_result, "class_probabilities", None)
+    if not isinstance(probabilities, dict) or not probabilities:
+        return False
+    values = sorted(
+        [safe_number(value, 0.0) for value in probabilities.values()],
+        reverse=True,
+    )
+    top = values[0]
+    second = values[1] if len(values) > 1 else 0.0
+    return top < 0.60 or (top - second) < 0.10
+
+
+def derive_saved_pathway(report, safety_flag, classification_uncertain=False):
+    if safety_flag:
+        return "Specialist inspection"
+    if classification_uncertain:
+        return "Pending technician inspection"
+    pathway_text = extract_report_section(report, "PRELIMINARY RECOVERY PATHWAY").lower()
+    candidates = [
+        ("Repair candidate", r"\brepair candidate\b"),
+        ("Parts-recovery candidate", r"\bparts[- ]recovery candidate\b"),
+        ("Component repurposing candidate", r"\bcomponent repurposing candidate\b|\bnew-product ideation candidate\b"),
+        ("Specialist inspection/recycling", r"\bspecialist inspection/recycling candidate\b"),
+    ]
+    found = [label for label, pattern in candidates if re.search(pattern, pathway_text)]
+    return found[0] if len(found) == 1 else "Pending technician inspection"
+
+
+def make_undetermined_constraints(safety_flag, missing_fields):
+    return {
+        "budget_status": "Undetermined",
+        "remaining_budget_pkr": None,
+        "deadline_status": "Undetermined",
+        "safety_status": "Specialist inspection required" if safety_flag else "Technician inspection still required",
+        "overall_feasibility": "Undetermined",
+        "note": "Verified cost and completion time are unknown. Missing: " +
+                (", ".join(missing_fields) if missing_fields else "verified cost and completion time"),
+    }
+
+
+@st.cache_resource
+def get_detector():
+    return WasteWiseDetector()
+
+
+def analyze_uploaded_image(uploaded_file):
+    suffix = Path(uploaded_file.name).suffix or ".jpg"
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as temp_file:
+            temp_file.write(uploaded_file.getvalue())
+            temp_path = Path(temp_file.name)
+        result = serializable(get_detector().analyze_image(str(temp_path)))
+        return result if isinstance(result, dict) else {"raw_output": str(result)}
+    finally:
+        if temp_path and temp_path.exists():
+            try:
+                temp_path.unlink()
+            except OSError:
+                pass
+
+
+def show_ai_assessment():
+    st.title("AI Case Assessment")
+    try:
+        cases = get_all_cases()
+    except Exception as exc:
+        st.error(f"Could not load registered cases: {exc}")
+        return
+    if not cases:
+        st.info("No registered cases are available. Register a case first.")
+        return
+
+    options = {}
+    for item in cases:
+        case_id = case_value(item, "case_id")
+        if case_id is not None:
+            options[f"{case_id} — {case_value(item, 'equipment_type', 'Unknown equipment')}"] = str(case_id)
+    if not options:
+        st.error("No valid case records were returned.")
+        return
+
+    selected = st.selectbox("Select a registered case", list(options))
+    case_id = options[selected]
+    try:
+        case = get_case(case_id)
+    except Exception as exc:
+        st.error(f"Could not load case: {exc}")
+        return
+    if case is None:
+        st.error(f"Case {case_id} was not found.")
+        return
+
+    equipment_type = str(case_value(case, "equipment_type", "Unknown"))
+    description = str(case_value(case, "description", "") or "").strip()
+    desired_function = str(case_value(case, "desired_function", "") or "").strip()
+    constraints = str(case_value(case, "technical_constraints", case_value(case, "constraints", "")) or "").strip()
+    budget = safe_number(case_value(case, "budget_pkr"))
+    deadline = safe_number(case_value(case, "turnaround_days", case_value(case, "deadline_days")))
+    valid_budget = budget is not None and budget >= 0
+    valid_deadline = deadline is not None and deadline > 0 and deadline.is_integer()
+
+    st.subheader("Registered Case Details")
+    c1, c2 = st.columns(2)
+    with c1:
+        st.write("**Case ID:**", case_id)
+        st.write("**Equipment:**", equipment_type)
+        st.write("**Description:**", description or "Not provided")
+    with c2:
+        st.write("**Desired function:**", desired_function or "Not provided")
+        st.write("**Budget:**", f"{display_number(budget)} PKR" if valid_budget else "Not registered or invalid")
+        st.write("**Turnaround:**", f"{display_number(deadline)} days" if valid_deadline else "Not registered or invalid")
+    st.write("**Other constraints:**", constraints or "Not provided")
+    st.caption("Reported requirements do not establish actual condition, fault or functionality.")
+    st.divider()
+
+    st.subheader("Optional Component Image")
+    uploaded = st.file_uploader(
+        "Upload equipment or circuit-board image",
+        type=["jpg", "jpeg", "png", "webp"],
+        help="Visual predictions do not confirm identity, condition, functionality or electrical safety.",
+    )
+    if uploaded:
+        st.image(uploaded, caption="Uploaded equipment image", use_container_width=True)
+    if not st.button("Generate AI Assessment", type="primary", use_container_width=True):
+        return
+
+    try:
+        safety_text = "\n".join(x for x in (equipment_type, description, desired_function, constraints) if x)
+        with st.spinner("Screening reported information..."):
+            safety_result = screen_safety(safety_text)
+        if not isinstance(safety_result, dict):
+            raise TypeError("screen_safety() must return a dictionary.")
+        safety_flag = as_bool(safety_result.get("safety_flag"), False)
+
+        with st.spinner("Running Naive Bayes baseline..."):
+            ml_result = predict_case(
+                equipment_type=equipment_type,
+                symptom=description or "Not provided",
+                visible_condition="Not independently verified",
+                inspection_category="Not inspected",
+            )
+        ml_evidence = serializable(ml_result)
+        classification_uncertain = get_classification_uncertainty(ml_result)
+        predicted_class = get_ml_field(ml_result, "predicted_class", "Undetermined") or "Undetermined"
+        probabilities = get_ml_field(ml_result, "class_probabilities", {})
+        if not isinstance(probabilities, dict):
+            probabilities = {}
+
+        missing = []
+        if not valid_budget:
+            missing.append("valid registered budget")
+        if not valid_deadline:
+            missing.append("positive whole-number registered turnaround")
+        if valid_budget and valid_deadline:
+            constraint_result = evaluate_constraints(
+                budget_pkr=budget,
+                deadline_days=int(deadline),
+                verified_cost_pkr=None,
+                verified_days=None,
+                safety_flag=safety_flag,
+            )
+        else:
+            constraint_result = make_undetermined_constraints(safety_flag, missing)
+        constraint_evidence = serializable(constraint_result)
+
+        visual_evidence = None
+        visual_status = "not_uploaded"
+        if uploaded is not None:
+            visual_status = "failed"
+            try:
+                with st.spinner("Analysing image..."):
+                    visual_evidence = analyze_uploaded_image(uploaded)
+                visual_status = "completed"
+            except Exception as exc:
+                visual_evidence = {"status": "failed", "analysis_error": str(exc)}
+                st.warning(f"Image analysis failed; continuing without visual results: {exc}")
+
+        rag_query = " ".join([
+            f"Equipment: {equipment_type}.",
+            f"Reported description: {description}.",
+            f"Desired function: {desired_function}.",
+            f"Constraints: {constraints}.",
+            "Find relevant repair, battery power, component identification, recovery and repurposing references.",
+        ])
+        assessment_input = {
+            "case_id": str(case_id),
+            "equipment_type": equipment_type,
+            "case_description": description,
+            "knowledge_query": rag_query,
+            "budget_pkr": budget if valid_budget else None,
+            "deadline_days": int(deadline) if valid_deadline else None,
+            "desired_function": desired_function or None,
+            "technical_constraints": constraints or None,
+            "safety_flag": safety_flag,
+            "visual_analysis_status": visual_status,
+            "naive_bayes_uncertain": classification_uncertain,
+            "naive_bayes_predicted_class": str(predicted_class),
+            "naive_bayes_class_probabilities": probabilities,
+        }
+
+        def pretty(value):
+            return json.dumps(value, ensure_ascii=False, indent=2, default=str)
+
+        safety_display = pretty(safety_result)
+        ml_display = pretty(ml_evidence)
+        constraint_display = pretty(constraint_evidence)
+        visual_display = (
+            "No image was uploaded; no image was analysed."
+            if visual_status == "not_uploaded" else pretty(visual_evidence)
+        )
+        input_display = pretty(assessment_input)
+        prompt = f"""
+Prepare a professional WasteWise AI preliminary assessment.
+
+CASE INFORMATION
+Case ID: {case_id}
+Equipment type: {equipment_type}
+Reported description: {description or 'Not provided'}
+Desired function: {desired_function or 'Not provided'}
+Available budget: {display_number(budget) + ' PKR' if valid_budget else 'Unknown'}
+Registered turnaround: {int(deadline) if valid_deadline else 'Unknown'} days
+Other constraints: {constraints or 'Not provided'}
+
+PRELIMINARY SAFETY SCREENING
+{safety_display}
+
+NAIVE BAYES CLASSIFICATION
+{ml_display}
+
+DETERMINISTIC PYTHON CONSTRAINT RESULT
+{constraint_display}
+
+VISUAL MODEL OUTPUT
+{visual_display}
+
+EVIDENCE RULES
+- Naive Bayes is a supporting baseline, not an engineering diagnosis.
+- If uncertain is true, do not recommend its highest-probability class. State that the pathway is undetermined and no preferred pathway is selected.
+- YOLO labels are predictions only. Confidence does not confirm identity.
+- Explicitly flag a mismatch between the registered device/model and a visual prediction.
+- RAG records are illustrative references, not proof of actual components.
+- Do not invent costs, completion times, specifications, faults or test results.
+- Unknown verified cost/time and feasibility remain Undetermined.
+- A negative preliminary safety screen does not establish electrical safety.
+- Technician approval is mandatory before repair, reuse or recovery.
+
+Return exactly these 12 headings in this order, with no extra numbered sections:
+1. CASE SUMMARY
+2. ML CLASSIFICATION EVIDENCE
+3. RETRIEVED REFERENCE KNOWLEDGE
+4. VISUAL MODEL PREDICTIONS
+5. COMPONENTS CONFIRMED IN THIS CASE
+6. REFERENCE-BASED REPURPOSING POSSIBILITIES
+7. PRELIMINARY RECOVERY PATHWAY
+8. BUDGET AND TIME EVALUATION
+9. MISSING INFORMATION
+10. SAFETY WARNINGS
+11. TECHNICIAN APPROVAL REQUIREMENTS
+12. PROVISIONAL FINAL RECOMMENDATION
+
+WASTEWISE_INPUT_JSON_BEGIN
+{input_display}
+WASTEWISE_INPUT_JSON_END
+"""
+
+        left, right = st.columns([1.65, 1])
+        with left:
+            st.markdown("### AI Assessment")
+            status = st.empty()
+            report_box = st.empty()
+            status.info("Connecting to MCP and Qwen...")
+        with right:
+            st.markdown("### Supporting Evidence")
+            tool_status = st.empty()
+            evidence_box = st.empty()
+            evidence_box.json({
+                "safety_screening": safety_result,
+                "naive_bayes": ml_evidence,
+                "naive_bayes_uncertain": classification_uncertain,
+                "python_constraints": constraint_evidence,
+                "visual_analysis_status": visual_status,
+                "visual_predictions": visual_evidence,
+            })
+
+        events = []
+
+        def on_token(text):
+            report_box.markdown(text + "\n\n▌")
+
+        def on_event(event):
+            events.append(event)
+            if event.get("type") == "tool_started":
+                tool_status.info(f"Executing MCP tool: {event.get('tool')}")
+            elif event.get("type") == "tool_finished":
+                if event.get("error"):
+                    tool_status.error(f"MCP tool error: {event.get('tool')}")
+                else:
+                    tool_status.success(f"MCP tool completed: {event.get('tool')}")
+            elif event.get("type") == "status":
+                tool_status.info(event.get("message", "Working..."))
+            evidence_box.json({
+                "safety_screening": safety_result,
+                "naive_bayes": ml_evidence,
+                "naive_bayes_uncertain": classification_uncertain,
+                "python_constraints": constraint_evidence,
+                "visual_analysis_status": visual_status,
+                "visual_predictions": visual_evidence,
+                "mcp_activity": events,
+            })
+
+        ai_result = asyncio.run(run_mcp_agent(
+            prompt,
+            visual_evidence=visual_evidence if visual_status == "completed" else None,
+            on_token=on_token,
+            on_event=on_event,
+        ))
+        if not ai_result or not ai_result.strip():
+            raise RuntimeError("The AI returned an empty assessment.")
+        report_box.markdown(ai_result)
+        status.success("Assessment generation completed.")
+
+        # Deterministic database pathway: never trust generated prose when NB is uncertain.
+        recommended_pathway = derive_saved_pathway(
+            ai_result, safety_flag, classification_uncertain
+        )
+        safety_warnings = str(safety_result.get("safety_status", "Preliminary safety screen completed."))
+        if safety_flag:
+            safety_warnings += "; Preliminary warning indicator detected; qualified technician inspection required."
+        else:
+            safety_warnings += "; No listed indicators detected by preliminary screening. This does not establish electrical safety."
+        missing_information = extract_report_section(ai_result, "MISSING INFORMATION")
+        if not missing_information:
+            missing_information = "Physical inspection, verified component identity/condition, compatibility, cost and completion time remain outstanding."
+
+        record = Assessment(
+            case_id=str(case_id),
+            predicted_class=str(predicted_class),
+            recommended_pathway=recommended_pathway,
+            estimated_cost_pkr=None,
+            estimated_days=None,
+            safety_warnings=safety_warnings,
+            missing_information=missing_information,
+            ai_reasoning=ai_result,
+        )
+        try:
+            save_assessment(record)
+            st.success("Assessment generated and saved successfully.")
+            st.write("**Saved provisional pathway:**", recommended_pathway)
+        except Exception as exc:
+            st.error(f"Assessment generated, but database saving failed: {exc}")
+
+        with right:
+            st.markdown("#### MCP Tool Results")
+            if not events:
+                st.info("No MCP activity was reported.")
+            for event in events:
+                if event.get("type") == "tool_finished":
+                    with st.expander(f"{event.get('tool')} — {'Error' if event.get('error') else 'Result'}"):
+                        st.code(str(event.get("result", "")), language="json")
+
+        with st.expander("Full Safety Screening Result"):
+            st.json(safety_result)
+        with st.expander("Full Naive Bayes Classification"):
+            st.json(ml_evidence)
+        with st.expander("Full Python Constraint Evaluation"):
+            st.json(constraint_evidence)
+        if visual_evidence is not None:
+            with st.expander("Full Computer Vision Result"):
+                st.json(visual_evidence)
+
+    except Exception as exc:
+        st.error(f"Assessment generation failed: {exc}")
+        st.exception(exc)

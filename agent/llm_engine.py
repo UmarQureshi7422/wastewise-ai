@@ -17,7 +17,7 @@ inspection pathways.
 
 STRICT EVIDENCE RULES
 
-1. Use only the information supplied in the case.
+1. Use only the information supplied in the case and its evidence.
 2. Never invent prices, component specifications, repair costs,
    turnaround estimates, inspection results, or test results.
 3. Never infer a specific electrical fault from symptoms alone.
@@ -37,8 +37,28 @@ STRICT EVIDENCE RULES
     provisional.
 14. Qualified technician inspection is required before repair,
     reuse, or component recovery.
-15. Do not certify electrical safety or provide instructions for
-    performing hazardous electrical repairs.
+15. Do not certify electrical safety or provide instructions
+    for performing hazardous electrical repairs.
+
+VISUAL EVIDENCE RULES
+
+16. YOLO detections are visual predictions, not confirmed
+    component identities.
+17. Report detected component names and confidence scores
+    accurately when visual evidence is supplied.
+18. Do not describe model confidence as verified accuracy.
+19. Do not infer component functionality, condition, electrical
+    ratings, damage, or reusability from detection alone.
+20. If no components are detected, say that the model did not
+    identify supported components in the image. Do not conclude
+    that no components are present.
+21. A passed image-quality screening does not prove that an image
+    is free from distortion or suitable for every assessment.
+22. If image quality requires review or the image is unreadable,
+    explain that visual conclusions are limited.
+23. Treat bounding boxes as image locations only.
+24. Never invent visual detections that are absent from the
+    supplied evidence.
 
 DECISION RULES
 
@@ -49,15 +69,51 @@ DECISION RULES
 - Do not independently declare a final recovery decision.
 - Explain which information is missing before a final decision
   can be made.
+- Visual detections may support component identification but
+  cannot independently determine a recovery pathway.
+
+CURRENCY RULES
+
+- The project operates with Pakistani Rupees (PKR).
+- Always use PKR when discussing supplied monetary values.
+- Never convert PKR to dollars unless explicitly requested.
+- Never invent monetary values.
 
 Use clear, professional language and avoid unsupported claims.
 """
 
 
-def generate_ai_response(user_prompt, on_token=None):
+def generate_ai_response(
+    user_prompt,
+    on_token=None,
+    visual_evidence=None
+):
+    """
+    Generate a WasteWise AI response using the local Ollama model.
+
+    visual_evidence:
+        Optional dictionary returned by WasteWiseDetector.analyze_image().
+    """
 
     if not isinstance(user_prompt, str) or not user_prompt.strip():
         raise ValueError("The AI prompt cannot be empty.")
+
+    if visual_evidence is not None:
+        if not isinstance(visual_evidence, dict):
+            raise TypeError("Visual evidence must be a dictionary.")
+
+        visual_context = (
+            "\n\nVISUAL EVIDENCE FROM WASTEWISE COMPUTER VISION\n"
+            "The following structured information was returned "
+            "by the local image-analysis pipeline.\n"
+            "Treat it only as preliminary visual evidence.\n"
+            + json.dumps(visual_evidence, indent=2, ensure_ascii=False)
+        )
+
+        complete_user_prompt = user_prompt + visual_context
+
+    else:
+        complete_user_prompt = user_prompt
 
     payload = {
         "model": MODEL_NAME,
@@ -68,13 +124,13 @@ def generate_ai_response(user_prompt, on_token=None):
             },
             {
                 "role": "user",
-                "content": user_prompt
+                "content": complete_user_prompt
             }
         ],
         "stream": True,
         "think": False,
         "options": {
-            "num_predict": 1400,
+            "num_predict": 2200,
             "temperature": 0.1
         }
     }
@@ -110,7 +166,6 @@ def generate_ai_response(user_prompt, on_token=None):
                 if token:
                     full_response += token
 
-                    # Send the accumulated response to the UI.
                     if on_token is not None:
                         on_token(full_response)
 

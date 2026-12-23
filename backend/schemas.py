@@ -1,7 +1,5 @@
-
 from dataclasses import dataclass
 from typing import Optional
-
 
 @dataclass
 class Case:
@@ -12,7 +10,7 @@ class Case:
     turnaround_days: Optional[int] = None
     desired_function: Optional[str] = None
     technical_constraints: Optional[str] = None
-
+    image_path: Optional[str] = None
 
 @dataclass
 class Assessment:
@@ -24,7 +22,6 @@ class Assessment:
     safety_warnings: Optional[str] = None
     missing_information: Optional[str] = None
     ai_reasoning: Optional[str] = None
-
 
 @dataclass
 class TechnicianReview:
