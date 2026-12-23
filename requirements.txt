@@ -2,3 +2,9 @@ streamlit
 pandas
 scikit-learn
 mcp
+streamlit
+torch
+torchvision
+opencv-python-headless
+Pillow
+numpy
