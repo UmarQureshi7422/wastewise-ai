@@ -132,3 +132,4 @@ All electrical repair, testing, and component reuse decisions require qualified 
 ## Project Objective
 
 The long-term objective is to develop a practical AI-assisted system that supports e-waste recovery, component reuse, repair planning, and circular-economy decision-making.
+
